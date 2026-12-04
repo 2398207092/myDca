@@ -1567,7 +1567,7 @@ async function doDelete() {
                 </span>
               </div>
               <p class="font-body text-[10px] text-text-tertiary/50 mt-2 leading-relaxed">
-                基金为扣减本金的真实收益；现金 / 数字货币为余额变动（含转入转出，非纯收益）。
+                仅统计投资资产的真实收益（基金 / 股票 / 黄金 / 加密持仓）；现金与稳定币不计入。
               </p>
             </div>
 

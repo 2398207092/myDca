@@ -3,8 +3,10 @@ package com.fundtracker.service;
 import com.fundtracker.model.dto.CryptoPriceDTO;
 import com.fundtracker.model.dto.ExchangeRateDTO;
 import com.fundtracker.model.dto.RefreshCryptoPricesResp;
+import com.fundtracker.model.entity.FundNavRecord;
 import com.fundtracker.model.entity.Holding;
 import com.fundtracker.model.entity.ManualAsset;
+import com.fundtracker.repository.FundNavRecordRepository;
 import com.fundtracker.repository.HoldingRepository;
 import com.fundtracker.repository.ManualAssetRepository;
 import com.fundtracker.service.provider.CryptoPriceProvider;
@@ -43,6 +45,7 @@ public class CryptoPriceService {
     private final HoldingRepository holdingRepository;
     private final ExchangeRateService exchangeRateService;
     private final ManualAssetRepository manualAssetRepository;
+    private final FundNavRecordRepository fundNavRecordRepository;
 
     /** 数据源名 → 最近失败时间 */
     private final Map<String, LocalDateTime> failedAt = new ConcurrentHashMap<>();
@@ -216,11 +219,39 @@ public class CryptoPriceService {
             h.setPriceSource(source);
             h.setPriceUpdatedAt(LocalDateTime.now());
             holdingRepository.save(h);
+            // 2026-12-03：加密价格同时写入每日净值历史，供「资产变动」按净值计算涨跌
+            // （此前只写持仓字段，变动服务查 fund_nav_records 永远查不到 BTC → 变动恒 0）
+            recordDailyNav(h.getCode(), cnyPrice);
             updated++;
             log.info("更新持仓 {}：{} {} × {} CNY = {}",
                     h.getName(), h.getShares(), h.getCode(), cnyPrice, h.getMarketValue());
         }
         return updated;
+    }
+
+    /** 每个币种每天一条净值记录（同一天多次刷新则覆盖最新价），供资产变动回溯期初价 */
+    private void recordDailyNav(String code, BigDecimal cnyPrice) {
+        if (code == null || code.isBlank() || cnyPrice == null || cnyPrice.signum() <= 0) {
+            return;
+        }
+        String symbol = code.trim().toUpperCase();
+        LocalDate today = LocalDate.now();
+        Optional<FundNavRecord> latest = fundNavRecordRepository
+                .findTopByFundCodeAndNavDateLessThanEqualOrderByNavDateDesc(symbol, today);
+        if (latest.isPresent() && today.equals(latest.get().getNavDate())) {
+            FundNavRecord record = latest.get();
+            record.setUnitNav(cnyPrice);
+            record.setSource("crypto");
+            fundNavRecordRepository.save(record);
+            return;
+        }
+        fundNavRecordRepository.save(FundNavRecord.builder()
+                .id(UUID.randomUUID().toString().replace("-", ""))
+                .fundCode(symbol)
+                .navDate(today)
+                .unitNav(cnyPrice)
+                .source("crypto")
+                .build());
     }
 
     /** USD/CNY 汇率；拿不到时用兜底值并记 warning（不静默） */

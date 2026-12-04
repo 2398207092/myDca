@@ -2,9 +2,11 @@ package com.fundtracker.service;
 
 import com.fundtracker.model.dto.ExchangeRateDTO;
 import com.fundtracker.model.dto.RefreshCryptoPricesResp;
+import com.fundtracker.model.entity.FundNavRecord;
 import com.fundtracker.model.entity.Holding;
 import com.fundtracker.model.enums.CostAlgorithm;
 import com.fundtracker.model.enums.HoldingType;
+import com.fundtracker.repository.FundNavRecordRepository;
 import com.fundtracker.repository.HoldingRepository;
 import com.fundtracker.repository.ManualAssetRepository;
 import com.fundtracker.service.provider.CryptoPriceProvider;
@@ -12,17 +14,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -39,6 +46,8 @@ class CryptoPriceServiceTest {
     @Mock
     private ManualAssetRepository manualAssetRepository;
     @Mock
+    private FundNavRecordRepository fundNavRecordRepository;
+    @Mock
     private CryptoPriceProvider okx;
     @Mock
     private CryptoPriceProvider gate;
@@ -48,10 +57,15 @@ class CryptoPriceServiceTest {
     @BeforeEach
     void setUp() {
         // OKX 优先，Gate 兜底（与 @Order 一致）
-        service = new CryptoPriceService(List.of(okx, gate), holdingRepository, exchangeRateService, manualAssetRepository);
+        service = new CryptoPriceService(List.of(okx, gate), holdingRepository,
+                exchangeRateService, manualAssetRepository, fundNavRecordRepository);
         // name() 只在遍历 provider 时调用，某些场景（首个源就成功）不会用到 gate.name()
         lenient().when(okx.name()).thenReturn("okx");
         lenient().when(gate.name()).thenReturn("gate");
+        // 默认当天没有净值记录 → 刷新成功时新增一条
+        lenient().when(fundNavRecordRepository
+                        .findTopByFundCodeAndNavDateLessThanEqualOrderByNavDateDesc(anyString(), any()))
+                .thenReturn(Optional.empty());
     }
 
     @Test
@@ -131,6 +145,52 @@ class CryptoPriceServiceTest {
         // 必须走带 userId 的查询（跨用户写库是 P0 级问题，这里守住入口）
         org.mockito.Mockito.verify(holdingRepository, org.mockito.Mockito.atLeastOnce())
                 .findByUserIdAndQuoteCurrencyAndDeletedFalse("u1", "USDT");
+    }
+
+    @Test
+    @DisplayName("刷新成功后把当日价格写入净值历史（供资产变动回溯期初价）")
+    void recordsDailyNav() {
+        when(okx.fetchUsdtPrice(anyString())).thenReturn(Optional.of(new BigDecimal("80000")));
+        when(exchangeRateService.listAll()).thenReturn(List.of(rate("USD/CNY", "6.7")));
+        when(holdingRepository.findByUserIdAndQuoteCurrencyAndDeletedFalse("u1", "USDT"))
+                .thenReturn(List.of(holding("BTC", "0.01", "USDT")));
+
+        service.refresh("u1");
+
+        ArgumentCaptor<FundNavRecord> captor = ArgumentCaptor.forClass(FundNavRecord.class);
+        verify(fundNavRecordRepository).save(captor.capture());
+        FundNavRecord saved = captor.getValue();
+        assertEquals("BTC", saved.getFundCode(), "净值记录按币种代码存");
+        assertEquals(LocalDate.now(), saved.getNavDate());
+        assertEquals(0, new BigDecimal("536000.00").compareTo(saved.getUnitNav()),
+                "应存人民币单价，与持仓 latestPrice 同口径");
+        assertEquals("crypto", saved.getSource());
+    }
+
+    @Test
+    @DisplayName("当天已有净值记录时覆盖更新，不新增重复行")
+    void updatesTodayNavInsteadOfDuplicating() {
+        LocalDate today = LocalDate.now();
+        FundNavRecord existing = FundNavRecord.builder()
+                .id("nav-btc")
+                .fundCode("BTC")
+                .navDate(today)
+                .unitNav(new BigDecimal("500000"))
+                .build();
+        when(fundNavRecordRepository
+                .findTopByFundCodeAndNavDateLessThanEqualOrderByNavDateDesc(eq("BTC"), any()))
+                .thenReturn(Optional.of(existing));
+        when(okx.fetchUsdtPrice(anyString())).thenReturn(Optional.of(new BigDecimal("80000")));
+        when(exchangeRateService.listAll()).thenReturn(List.of(rate("USD/CNY", "6.7")));
+        when(holdingRepository.findByUserIdAndQuoteCurrencyAndDeletedFalse("u1", "USDT"))
+                .thenReturn(List.of(holding("BTC", "0.01", "USDT")));
+
+        service.refresh("u1");
+
+        ArgumentCaptor<FundNavRecord> captor = ArgumentCaptor.forClass(FundNavRecord.class);
+        verify(fundNavRecordRepository).save(captor.capture());
+        assertEquals("nav-btc", captor.getValue().getId(), "同一天必须复用原记录（唯一键 fundCode+navDate）");
+        assertEquals(0, new BigDecimal("536000.00").compareTo(captor.getValue().getUnitNav()));
     }
 
     private ExchangeRateDTO rate(String pair, String value) {

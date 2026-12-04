@@ -1,13 +1,11 @@
 package com.fundtracker.service;
 
 import com.fundtracker.model.dto.ValueChangeDTO;
-import com.fundtracker.model.entity.AssetSnapshot;
 import com.fundtracker.model.entity.FundNavRecord;
 import com.fundtracker.model.entity.Holding;
 import com.fundtracker.model.entity.ManualAsset;
 import com.fundtracker.model.entity.Transaction;
 import com.fundtracker.model.enums.TransactionType;
-import com.fundtracker.repository.AssetSnapshotRepository;
 import com.fundtracker.repository.FundNavRecordRepository;
 import com.fundtracker.repository.HoldingRepository;
 import com.fundtracker.repository.ManualAssetRepository;
@@ -21,6 +19,16 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.*;
 
+/**
+ * 资产变动统计（本周 / 本月 / 本年）。
+ *
+ * 口径（2026-12-03 用户确认）：
+ * - 只统计投资资产的真实收益：基金 / 股票 / 黄金 / 加密持仓；
+ * - 现金与稳定币不计入变动，也不进百分比分母（它们只是余额，转入转出不是收益）；
+ * - 加密持仓逐只列出，不再输出「数字货币」手动汇总行；
+ * - 无价格历史时变动记 0，不把本金当收益；有上线后的最早记录时以最早记录为近似期初，
+ *   前端按 basis=nav 标「估算」。
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -30,7 +38,6 @@ public class ValueChangeService {
     private final FundNavRecordRepository fundNavRecordRepository;
     private final TransactionRepository transactionRepository;
     private final ManualAssetRepository manualAssetRepository;
-    private final AssetSnapshotRepository assetSnapshotRepository;
 
     public ValueChangeDTO getValueChange(String userId) {
         List<Holding> holdings = holdingRepository.findByUserIdAndDeletedFalseOrderByMarketValueDesc(userId);
@@ -43,7 +50,7 @@ public class ValueChangeService {
                     .build();
         }
 
-        // 当前总市值 = 基金持仓 + 手动资产（现金/数字货币）
+        // 当前总资产口径不变：持仓市值 + 手动资产（现金/稳定币/手填加密）——仅用于展示，不进变动
         BigDecimal currentValue = holdings.stream()
                 .map(h -> h.getMarketValue() != null ? h.getMarketValue() : BigDecimal.ZERO)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -62,14 +69,11 @@ public class ValueChangeService {
             Collections.reverse(list); // descending → ascending
         }
 
-        // 用户全部历史快照（升序），用于手动资产期初余额回溯
-        List<AssetSnapshot> snapshots = assetSnapshotRepository.findByUserIdOrderByDateAsc(userId);
-
         LocalDate today = LocalDate.now();
         Map<String, ValueChangeDTO.PeriodChange> periods = new LinkedHashMap<>();
-        periods.put("week", computePeriodChange(holdings, txByHolding, snapshots, manualAssets, today, 7));
-        periods.put("month", computePeriodChange(holdings, txByHolding, snapshots, manualAssets, today, 30));
-        periods.put("year", computePeriodChange(holdings, txByHolding, snapshots, manualAssets, today, 365));
+        periods.put("week", computePeriodChange(holdings, txByHolding, today, 7));
+        periods.put("month", computePeriodChange(holdings, txByHolding, today, 30));
+        periods.put("year", computePeriodChange(holdings, txByHolding, today, 365));
 
         return ValueChangeDTO.builder()
                 .currentValue(currentValue)
@@ -80,8 +84,6 @@ public class ValueChangeService {
     private ValueChangeDTO.PeriodChange computePeriodChange(
             List<Holding> holdings,
             Map<String, List<Transaction>> txByHolding,
-            List<AssetSnapshot> snapshots,
-            List<ManualAsset> manualAssets,
             LocalDate today, int daysAgo) {
 
         LocalDate pastDate = today.minusDays(daysAgo);
@@ -89,60 +91,62 @@ public class ValueChangeService {
         BigDecimal totalChange = BigDecimal.ZERO; // 真实变动合计
         List<ValueChangeDTO.HoldingDetail> details = new ArrayList<>();
 
-        // ===== 基金类持仓：真实收益（期初市值 + 期间净投入） =====
+        // ===== 投资资产（基金 / 股票 / 黄金 / 加密持仓）：真实收益或净值估算 =====
         for (Holding h : holdings) {
             String code = h.getCode();
             BigDecimal shares = h.getShares() != null ? h.getShares() : BigDecimal.ZERO;
             BigDecimal currentMV = h.getMarketValue() != null ? h.getMarketValue() : BigDecimal.ZERO;
             List<Transaction> txs = txByHolding.getOrDefault(h.getId(), List.of());
 
+            BigDecimal pastMV;
             BigDecimal base;
             BigDecimal change;
-            BigDecimal pastMV;
             String basis;
 
-            if (code != null && !code.isBlank() && shares.compareTo(BigDecimal.ZERO) > 0 && !txs.isEmpty()) {
-                // 有交易记录 → 用交易反推期初份额，算真实收益
-                BigDecimal pastShares = sharesOnOrBefore(txs, pastDate);
-                Optional<FundNavRecord> navOpt = fundNavRecordRepository
-                        .findTopByFundCodeAndNavDateLessThanEqualOrderByNavDateDesc(code, pastDate);
-                if (navOpt.isPresent()) {
-                    BigDecimal pastNav = navOpt.get().getUnitNav();
-                    pastMV = pastShares.multiply(pastNav).setScale(2, RoundingMode.HALF_UP);
-                    BigDecimal netInvest = netInvestmentAfter(txs, pastDate);
+            boolean hasCode = code != null && !code.isBlank() && shares.compareTo(BigDecimal.ZERO) > 0;
+            Optional<FundNavRecord> navOnOrBefore = hasCode
+                    ? fundNavRecordRepository
+                        .findTopByFundCodeAndNavDateLessThanEqualOrderByNavDateDesc(code, pastDate)
+                    : Optional.empty();
+
+            if (navOnOrBefore.isPresent() && navOnOrBefore.get().getUnitNav() != null) {
+                // 有 ≤ 期初日的净值：正常口径。
+                // 有交易 → 期初市值 + 期间净投入，得真实收益（basis=fund）；
+                // 无交易（迁入建仓等）→ 份额固定，按净值估算（basis=nav）。
+                BigDecimal unitNav = navOnOrBefore.get().getUnitNav();
+                BigDecimal pastShares = txs.isEmpty() ? shares : sharesOnOrBefore(txs, pastDate);
+                BigDecimal netInvest = txs.isEmpty() ? BigDecimal.ZERO : netInvestmentAfter(txs, pastDate);
+                pastMV = pastShares.multiply(unitNav).setScale(2, RoundingMode.HALF_UP);
+                base = pastMV.add(netInvest);
+                change = currentMV.subtract(pastMV).subtract(netInvest);
+                basis = txs.isEmpty() ? "nav" : "fund";
+            } else if (hasCode) {
+                // 期初日无净值（典型：加密价格历史从上线当天才开始积累）。
+                // 退而用最早一条记录做近似期初，区间随之缩短，前端标「估算」。
+                Optional<FundNavRecord> earliest = fundNavRecordRepository
+                        .findTopByFundCodeOrderByNavDateAsc(code);
+                if (earliest.isPresent()
+                        && earliest.get().getUnitNav() != null
+                        && earliest.get().getUnitNav().signum() > 0) {
+                    LocalDate effectiveDate = earliest.get().getNavDate();
+                    BigDecimal unitNav = earliest.get().getUnitNav();
+                    BigDecimal pastShares = txs.isEmpty() ? shares : sharesOnOrBefore(txs, effectiveDate);
+                    BigDecimal netInvest = txs.isEmpty() ? BigDecimal.ZERO : netInvestmentAfter(txs, effectiveDate);
+                    pastMV = pastShares.multiply(unitNav).setScale(2, RoundingMode.HALF_UP);
                     base = pastMV.add(netInvest);
                     change = currentMV.subtract(pastMV).subtract(netInvest);
-                    basis = "fund";
+                    basis = "nav";
                 } else {
-                    // 有交易但无期初净值 → 无法定位期初市值，暂按"当前值不变"处理
-                    pastMV = currentMV;
-                    base = currentMV;
+                    // 完全没有价格历史：变动记 0，不把本金当收益，也不进百分比分母
+                    pastMV = BigDecimal.ZERO;
+                    base = BigDecimal.ZERO;
                     change = BigDecimal.ZERO;
                     basis = "manual";
                 }
-            } else if (code != null && !code.isBlank() && shares.compareTo(BigDecimal.ZERO) > 0) {
-                // 无流水但有净值 → 按净值估算（纯指数口径，明确标注）
-                Optional<FundNavRecord> navOpt = fundNavRecordRepository
-                        .findTopByFundCodeAndNavDateLessThanEqualOrderByNavDateDesc(code, pastDate);
-                if (navOpt.isPresent()) {
-                    BigDecimal pastNav = navOpt.get().getUnitNav();
-                    pastMV = shares.multiply(pastNav).setScale(2, RoundingMode.HALF_UP);
-                    base = pastMV;
-                    change = currentMV.subtract(pastMV);
-                    basis = "nav";
-                } else {
-                    pastMV = shares.multiply(
-                            fundNavRecordRepository.findTopByFundCodeOrderByNavDateAsc(code)
-                                    .map(FundNavRecord::getUnitNav).orElse(BigDecimal.ZERO))
-                            .setScale(2, RoundingMode.HALF_UP);
-                    base = pastMV.compareTo(BigDecimal.ZERO) > 0 ? pastMV : currentMV;
-                    change = currentMV.subtract(pastMV);
-                    basis = "nav";
-                }
             } else {
-                // 无净值无流水的持仓：期初=当前，变动 0
-                pastMV = currentMV;
-                base = currentMV;
+                // 无净值无流水的持仓：变动 0
+                pastMV = BigDecimal.ZERO;
+                base = BigDecimal.ZERO;
                 change = BigDecimal.ZERO;
                 basis = "manual";
             }
@@ -168,19 +172,7 @@ public class ValueChangeService {
             totalBase = totalBase.add(base);
         }
 
-        // ===== 手动资产（现金 / 数字货币）：无流水，用历史快照余额差 =====
-        BigDecimal cashType = typeTotal(manualAssets, "cash");
-        BigDecimal cryptoType = typeTotal(manualAssets, "crypto");
-        addManualDetail(details, "cash", "现金", "cash", cashType, snapshots, pastDate);
-        addManualDetail(details, "crypto", "数字货币", "crypto", cryptoType, snapshots, pastDate);
-
-        // 总合：累加手动资产行
-        for (ValueChangeDTO.HoldingDetail d : details) {
-            if (d.getHoldingId().startsWith("manual:")) {
-                totalChange = totalChange.add(d.getChange());
-                totalBase = totalBase.add(d.getPastValue());
-            }
-        }
+        // 现金 / 稳定币：不计入变动（2026-12-03 用户口径），也不输出手动汇总行
 
         BigDecimal totalPercent = totalBase.compareTo(BigDecimal.ZERO) > 0
                 ? totalChange.divide(totalBase, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100))
@@ -192,56 +184,6 @@ public class ValueChangeService {
                 .pastValue(totalBase.setScale(2, RoundingMode.HALF_UP))
                 .details(details)
                 .build();
-    }
-
-    private void addManualDetail(List<ValueChangeDTO.HoldingDetail> details,
-                                 String type, String name, String typeLabel,
-                                 BigDecimal currentType, List<AssetSnapshot> snapshots, LocalDate pastDate) {
-        if (currentType.compareTo(BigDecimal.ZERO) <= 0) {
-            return; // 该类型无余额，不显示
-        }
-        AssetSnapshot pastSnap = snapshotOnOrBefore(snapshots, pastDate);
-        BigDecimal pastType;
-        if (pastSnap == null) {
-            // 无历史快照，无法追溯期初 → 本期变动记 0，避免把本金误认为收益
-            pastType = currentType;
-        } else {
-            pastType = "cash".equals(type)
-                    ? (pastSnap.getCashValue() != null ? pastSnap.getCashValue() : BigDecimal.ZERO)
-                    : (pastSnap.getCryptoValue() != null ? pastSnap.getCryptoValue() : BigDecimal.ZERO);
-        }
-        BigDecimal change = currentType.subtract(pastType);
-        BigDecimal percent = pastType.compareTo(BigDecimal.ZERO) > 0
-                ? change.divide(pastType, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100))
-                : BigDecimal.ZERO;
-
-        details.add(ValueChangeDTO.HoldingDetail.builder()
-                .holdingId("manual:" + type)
-                .name(name)
-                .code(typeLabel)
-                .change(change.setScale(2, RoundingMode.HALF_UP))
-                .percent(percent.setScale(2, RoundingMode.HALF_UP))
-                .currentValue(currentType)
-                .pastValue(pastType.setScale(2, RoundingMode.HALF_UP))
-                .basis("manual")
-                .build());
-    }
-
-    private BigDecimal typeTotal(List<ManualAsset> manualAssets, String type) {
-        return manualAssets.stream()
-                .filter(ma -> type.equals(ma.getType()))
-                .map(ma -> ma.getAmount() != null ? ma.getAmount() : BigDecimal.ZERO)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    /** 快照中"不晚于 date"的最新一条，无则返回 null */
-    private AssetSnapshot snapshotOnOrBefore(List<AssetSnapshot> snapshots, LocalDate date) {
-        AssetSnapshot best = null;
-        for (AssetSnapshot s : snapshots) {
-            if (s.getDate().isAfter(date)) break;
-            best = s;
-        }
-        return best;
     }
 
     /** date 及之前的累计份额（buy/reinvest/bonus_share 加，sell 减）。txs 必须按日期升序 */
