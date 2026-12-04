@@ -1567,7 +1567,7 @@ async function doDelete() {
                 </span>
               </div>
               <p class="font-body text-[10px] text-text-tertiary/50 mt-2 leading-relaxed">
-                仅统计投资资产的真实收益（基金 / 股票 / 黄金 / 加密持仓）；现金与稳定币不计入。
+                百分比 = 区间盈亏 ÷ 本金（区间开始时已持有市值 + 区间内新投入）；现金与稳定币不计入。
               </p>
             </div>
 
