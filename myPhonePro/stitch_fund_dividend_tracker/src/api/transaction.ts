@@ -9,6 +9,12 @@ export interface TransactionItem {
   price: number
   fee: number
   total: number
+  /** 原始报价（USDT）单价 / 金额 / 手续费，加密币交易才有 */
+  quotePrice?: number | null
+  quoteTotal?: number | null
+  quoteFee?: number | null
+  /** 成交日 USD/CNY 汇率，锁定不重算 */
+  exchangeRate?: number | null
   source?: string
   dcaPlanId?: string
 }

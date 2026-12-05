@@ -173,9 +173,15 @@ const profit = computed(() => {
   return { amount, rate: (amount / h.cost) * 100 }
 })
 
-/** 成本折算成 USDT，让用户能对上录入时的 81000 */
+/** 成本折算成 USDT：优先用后端按成交汇率累加的 USDT 成本，不拿人民币 ÷ 今天汇率倒推 */
 const costInUsdt = computed(() => {
-  const cps = holding.value?.costPerShare
+  const h = holding.value
+  if (!h) return null
+  const shares = h.shares
+  if (h.costUsdt != null && shares && shares > 0) {
+    return (h.costUsdt / shares).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+  }
+  const cps = h.costPerShare
   const rate = impliedRate.value
   if (!cps || cps <= 0 || !rate) return null
   return (cps / rate).toLocaleString('zh-CN', { maximumFractionDigits: 2 })

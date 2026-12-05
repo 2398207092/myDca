@@ -68,15 +68,23 @@ public class TransactionService {
         }
 
         BigDecimal fee = req.getFee() != null ? req.getFee() : BigDecimal.ZERO;
-        // 2026-12-05 统一口径：加密币交易的入参是原始报价（USDT），入库统一折算成人民币。
-        // 此前定投写人民币、手工写 USDT，两条路径混币种，成本会虚高/虚低 6.6 倍。
-        // 基金本身就是人民币，原样入库。
+        // 2026-12-05 双记账：加密币入参是原始报价（USDT），
+        // price/total/fee 存人民币（按成交日汇率锁定），quotePrice/quoteTotal/quoteFee 存 USDT 原值。
+        // 基金本身就是人民币，quote 字段留空。
         BigDecimal priceCny = req.getPrice();
         BigDecimal feeCny = fee;
+        BigDecimal quotePrice = null;
+        BigDecimal quoteTotal = null;
+        BigDecimal quoteFee = null;
+        BigDecimal exchangeRate = null;
         if (holding.getType() == HoldingType.crypto) {
-            BigDecimal rate = usdCnyRate(holding);
-            priceCny = req.getPrice().multiply(rate).setScale(4, RoundingMode.HALF_UP);
-            feeCny = fee.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+            exchangeRate = usdCnyRate(holding);
+            quotePrice = req.getPrice();
+            quoteFee = fee;
+            quoteTotal = req.getQuantity().multiply(quotePrice).add(quoteFee)
+                    .setScale(2, RoundingMode.HALF_UP);
+            priceCny = quotePrice.multiply(exchangeRate).setScale(4, RoundingMode.HALF_UP);
+            feeCny = quoteFee.multiply(exchangeRate).setScale(2, RoundingMode.HALF_UP);
         }
         BigDecimal total = req.getQuantity().multiply(priceCny)
                 .add(feeCny)
@@ -92,6 +100,10 @@ public class TransactionService {
                 .price(priceCny)
                 .fee(feeCny)
                 .total(total)
+                .quotePrice(quotePrice)
+                .quoteTotal(quoteTotal)
+                .quoteFee(quoteFee)
+                .exchangeRate(exchangeRate)
                 .source(req.getSource() != null ? req.getSource() : "manual")
                 .dcaPlanId(req.getDcaPlanId())
                 .build();
@@ -140,6 +152,11 @@ public class TransactionService {
             holdingService.recalculateHoldingMetrics(holding, true);
         } else {
             holdingService.recalculateHoldingMetrics(holding);
+        }
+
+        // USDT 口径成本（仅加密币）：按成交时的 USDT 金额增量维护，不参与汇率重算
+        if (quoteTotal != null) {
+            applyUsdtCostDelta(holding, type, quoteTotal, req.getQuantity());
         }
 
         // 用已有最新价更新市值（确保市值与份额一致，即使后续净值刷新失败）
@@ -208,6 +225,7 @@ public class TransactionService {
         BigDecimal oldQuantity = tx.getQuantity();
         BigDecimal oldPrice = tx.getPrice();
         BigDecimal oldFee = tx.getFee();
+        BigDecimal oldQuoteTotal = tx.getQuoteTotal();
         TransactionType oldType = tx.getType();
         // 迁入持仓需要按「旧影响 → 新影响」的差额增量调整，这里先固定旧 total
         BigDecimal oldTotal = oldQuantity.multiply(oldPrice).add(oldFee).setScale(2, RoundingMode.HALF_UP);
@@ -237,11 +255,36 @@ public class TransactionService {
         if (req.getQuantity() != null) {
             tx.setQuantity(req.getQuantity());
         }
-        if (req.getPrice() != null) {
-            tx.setPrice(req.getPrice());
-        }
-        if (req.getFee() != null) {
-            tx.setFee(req.getFee());
+        // 加密币的入参单价是 USDT，编辑时按成交日汇率重新折算人民币；
+        // 汇率优先沿用原交易已锁定的值，避免编辑一次就换一个汇率。
+        // 只改日期/类型时不碰价格，也不要求汇率可用。
+        BigDecimal editRate = tx.getExchangeRate();
+        if (holding.getType() == HoldingType.crypto) {
+            if (req.getPrice() != null || req.getFee() != null) {
+                if (editRate == null) {
+                    editRate = usdCnyRate(holding);
+                    tx.setExchangeRate(editRate);
+                }
+                if (req.getPrice() != null) {
+                    tx.setQuotePrice(req.getPrice());
+                    tx.setPrice(req.getPrice().multiply(editRate).setScale(4, RoundingMode.HALF_UP));
+                }
+                if (req.getFee() != null) {
+                    tx.setQuoteFee(req.getFee());
+                    tx.setFee(req.getFee().multiply(editRate).setScale(2, RoundingMode.HALF_UP));
+                }
+                BigDecimal qPrice = tx.getQuotePrice() != null ? tx.getQuotePrice() : BigDecimal.ZERO;
+                BigDecimal qFee = tx.getQuoteFee() != null ? tx.getQuoteFee() : BigDecimal.ZERO;
+                tx.setQuoteTotal(tx.getQuantity().multiply(qPrice).add(qFee)
+                        .setScale(2, RoundingMode.HALF_UP));
+            }
+        } else {
+            if (req.getPrice() != null) {
+                tx.setPrice(req.getPrice());
+            }
+            if (req.getFee() != null) {
+                tx.setFee(req.getFee());
+            }
         }
 
         // 重新计算 total = 数量 × 单价 + 手续费
@@ -283,6 +326,20 @@ public class TransactionService {
             holding.setMarketValue(holding.getShares()
                     .multiply(holding.getLatestPrice())
                     .setScale(2, RoundingMode.HALF_UP));
+        }
+
+        // 加密币：按「新旧 USDT 金额差额」同步 USDT 口径成本
+        if (oldQuoteTotal != null || tx.getQuoteTotal() != null) {
+            BigDecimal oldQ = oldQuoteTotal != null ? oldQuoteTotal : BigDecimal.ZERO;
+            BigDecimal newQ = tx.getQuoteTotal() != null ? tx.getQuoteTotal() : BigDecimal.ZERO;
+            BigDecimal deltaQ = newQ.subtract(oldQ);
+            if (deltaQ.signum() != 0) {
+                BigDecimal cur = holding.getNetInvestmentUsdt() != null
+                        ? holding.getNetInvestmentUsdt() : BigDecimal.ZERO;
+                BigDecimal next = cur.add(deltaQ).max(BigDecimal.ZERO).setScale(8, RoundingMode.HALF_UP);
+                holding.setNetInvestmentUsdt(next);
+                holding.setCostUsdt(next);
+            }
         }
         holdingRepository.save(holding);
 
@@ -491,6 +548,35 @@ public class TransactionService {
         return shares.max(BigDecimal.ZERO);
     }
 
+    /**
+     * USDT 口径成本增量维护（仅加密币）：
+     * 买入加 quoteTotal；卖出按「卖出份额 / 卖出前份额」比例扣减；清零时归零。
+     * 与人民币成本互不影响——人民币那份仍由 netInvestment / cost 维护。
+     */
+    private void applyUsdtCostDelta(Holding holding, TransactionType type,
+                                    BigDecimal quoteTotal, BigDecimal quantity) {
+        BigDecimal current = holding.getNetInvestmentUsdt() != null
+                ? holding.getNetInvestmentUsdt() : BigDecimal.ZERO;
+        BigDecimal next;
+        switch (type) {
+            case buy, reinvest, bonus_share -> next = current.add(quoteTotal);
+            case sell -> {
+                // 调用时 shares 已经扣减过，先还原卖出前份额
+                BigDecimal sharesAfter = holding.getShares() != null ? holding.getShares() : BigDecimal.ZERO;
+                BigDecimal sharesBefore = sharesAfter.add(quantity);
+                if (sharesBefore.signum() > 0) {
+                    BigDecimal ratio = quantity.divide(sharesBefore, 8, RoundingMode.HALF_UP);
+                    next = current.multiply(BigDecimal.ONE.subtract(ratio)).max(BigDecimal.ZERO);
+                } else {
+                    next = BigDecimal.ZERO;
+                }
+            }
+            default -> next = current;
+        }
+        holding.setNetInvestmentUsdt(next.setScale(8, RoundingMode.HALF_UP));
+        holding.setCostUsdt(next.setScale(8, RoundingMode.HALF_UP));
+    }
+
     private TransactionDTO toDTO(Transaction tx) {
         return TransactionDTO.builder()
                 .id(tx.getId())
@@ -501,6 +587,10 @@ public class TransactionService {
                 .price(tx.getPrice())
                 .fee(tx.getFee())
                 .total(tx.getTotal())
+                .quotePrice(tx.getQuotePrice())
+                .quoteTotal(tx.getQuoteTotal())
+                .quoteFee(tx.getQuoteFee())
+                .exchangeRate(tx.getExchangeRate())
                 .source(tx.getSource())
                 .dcaPlanId(tx.getDcaPlanId())
                 .build();

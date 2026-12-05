@@ -40,6 +40,9 @@ public class HoldingDTO {
     private BigDecimal priceDividendRate;
     private BigDecimal totalDividendReceived;
     private BigDecimal netInvestment;
+    /** USDT 口径成本（加密币专用，按成交汇率累加，不随行情重算） */
+    private BigDecimal costUsdt;
+    private BigDecimal netInvestmentUsdt;
     private BigDecimal dividendRecoveryRate;
     private BigDecimal estimatedRecoveryYears;
     private BigDecimal reinvestRecoveryYears;

@@ -3,6 +3,7 @@ import { ref, watch, onActivated } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listTransactions, updateTransaction, deleteTransaction, type TransactionItem, type UpdateTransactionReq } from '@/api/transaction'
 import { getHolding } from '@/api/holding'
+import { listExchangeRates } from '@/api/exchangeRate'
 import ToastNotification from '@/components/shared/ToastNotification.vue'
 
 const route = useRoute()
@@ -20,6 +21,8 @@ const loading = ref(true)
 const transactions = ref<TransactionItem[]>([])
 // 当前持仓是否为加密币（quoteCurrency=USDT）：影响份额单位（枚）与单价单位（USDT）
 const isCrypto = ref(false)
+// 加密币交易库里存的是人民币，展示统一换算成 USDT（2026-12-05 用户口径）
+const usdCny = ref<number | null>(null)
 
 async function loadTransactions(holdingId: string) {
   if (!holdingId) return
@@ -32,7 +35,26 @@ async function loadTransactions(holdingId: string) {
     loading.value = false
   }
   // 持仓币种信息（失败不阻断列表展示，回退为基金口径）
-  getHolding(holdingId).then((h) => { isCrypto.value = h.quoteCurrency === 'USDT' }).catch(() => { isCrypto.value = false })
+  getHolding(holdingId).then(async (h) => {
+    isCrypto.value = h.quoteCurrency === 'USDT'
+    if (isCrypto.value) {
+      try {
+        const rates = await listExchangeRates()
+        const rate = rates.find((r: any) => r.pair === 'USD/CNY')?.rate ?? null
+        usdCny.value = rate && rate > 0 ? rate : null
+      } catch {
+        usdCny.value = null
+      }
+    }
+  }).catch(() => { isCrypto.value = false })
+}
+
+/** 加密币交易显示 USDT 原值（后端已存），没有 quote 字段时回退人民币 */
+function usdtPrice(tx: TransactionItem): number | null {
+  return isCrypto.value && tx.quotePrice != null ? tx.quotePrice : null
+}
+function usdtFee(tx: TransactionItem): number | null {
+  return isCrypto.value && tx.quoteFee != null ? tx.quoteFee : null
 }
 
 // 最稳健的模式：监听路由参数变化加载数据（与 HoldingDetailPage 一致）
@@ -76,12 +98,12 @@ function openEdit() {
   const tx = selectedTx.value
   if (!tx) return
   showActionSheet.value = false
-  // 回填表单
+  // 回填表单：加密币单价按 USDT 原值回填（保存时后端按原汇率折算），避免编辑一次就换汇率
   editType.value = tx.type as any
   editDate.value = tx.date
   editQuantity.value = tx.quantity
-  editPrice.value = tx.price
-  editFee.value = tx.fee
+  editPrice.value = tx.quotePrice != null ? tx.quotePrice : tx.price
+  editFee.value = tx.quoteFee != null ? tx.quoteFee : tx.fee
   showEditSheet.value = true
 }
 
@@ -231,8 +253,10 @@ function goAddTrade() {
               </template>
             </p>
             <p v-if="tx.type !== 'dividend'" class="font-body text-xs text-text-tertiary">
-              @ ¥{{ formatAmount(tx.price) }}
-              <template v-if="tx.fee"> / 手续费 ¥{{ formatAmount(tx.fee) }}</template>
+              <template v-if="usdtPrice(tx) !== null">@ {{ formatQuantity(usdtPrice(tx)!) }} USDT</template>
+              <template v-else>@ ¥{{ formatAmount(tx.price) }}</template>
+              <template v-if="usdtFee(tx) !== null"> / 手续费 {{ formatQuantity(usdtFee(tx)!) }} USDT</template>
+              <template v-else-if="tx.fee"> / 手续费 ¥{{ formatAmount(tx.fee) }}</template>
             </p>
           </div>
         </div>

@@ -49,6 +49,25 @@ public class Transaction {
     @Column(nullable = false, precision = 18, scale = 2)
     private BigDecimal total;
 
+    /**
+     * 原始报价单价（USDT/枚）。加密币交易才会填；基金为空。
+     * 与 price 的关系：price（人民币）= quotePrice × exchangeRate，汇率锁死在成交日。
+     */
+    @Column(name = "quote_price", precision = 24, scale = 8)
+    private BigDecimal quotePrice;
+
+    /** 原始报价金额（USDT）。加密币交易才会填 */
+    @Column(name = "quote_total", precision = 18, scale = 2)
+    private BigDecimal quoteTotal;
+
+    /** 原始报价手续费（USDT） */
+    @Column(name = "quote_fee", precision = 18, scale = 2)
+    private BigDecimal quoteFee;
+
+    /** 成交日 USD/CNY 汇率，锁定后不随行情重算 */
+    @Column(name = "exchange_rate", precision = 10, scale = 4)
+    private BigDecimal exchangeRate;
+
     @Column(nullable = false, length = 30)
     private String source;  // "manual" / "dca" / "dividend_reinvest"
 

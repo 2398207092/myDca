@@ -112,19 +112,29 @@ const dayLabel = computed(() => {
 })
 
 // === Actions ===
-// 2026-12-05：后端 totalInvested 已统一为人民币（定投与手工交易都折算后入库），
-// 这里不能再乘汇率，否则平均成本虚高 6.6 倍（此前显示 ¥2,987,891/枚 的事故）
+// 2026-12-05 用户口径：加密币按 USDT 展示，数值直接取交易记录里的原始报价（quote*），
+// 不拿人民币 ÷ 今天汇率倒推——那样汇率一变历史成本就漂移。
+const investedUsdt = computed(() => {
+  if (!isCrypto.value) return null
+  const sum = dcaTransactions.value.reduce((s, t) => s + (t.quoteTotal ?? 0), 0)
+  return sum > 0 ? sum : null
+})
+
 const avgCost = computed(() => {
+  const invested = investedUsdt.value
   if (!plan.value || plan.value.totalShares === 0) return '0.0000'
-  return (plan.value.totalInvested / plan.value.totalShares)
+  // 加密币：USDT 口径成本 ÷ 币数；基金：人民币
+  const base = isCrypto.value && invested !== null ? invested : plan.value.totalInvested
+  return (base / plan.value.totalShares)
     .toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 })
 
-/** 累计投入的 USDT 等值（只做辅助说明，汇率缺失时不显示） */
-const investedUsdt = computed(() => {
-  if (!isCrypto.value || !usdCny.value || !plan.value) return null
-  return plan.value.totalInvested / usdCny.value
-})
+/** 交易里的 USDT 原值；没有 quote 字段时回退人民币 */
+function txUsdt(tx: any, field: 'price' | 'total'): number | null {
+  if (!isCrypto.value) return null
+  const q = field === 'price' ? tx.quotePrice : tx.quoteTotal
+  return q != null ? q : null
+}
 
 function handleExecute() {
   showExecuteSheet.value = true
@@ -239,9 +249,10 @@ function formatQuantity(n: number): string {
         <div class="bg-card-bg rounded-xl p-lg card-shadow border border-border-light/40">
           <p class="font-body text-xs text-text-tertiary mb-1">累计投入</p>
           <p class="font-display text-lg font-semibold text-brand">
-            ¥{{ formatAmount(plan.totalInvested) }}
+            <template v-if="investedUsdt !== null">{{ formatAmount(investedUsdt) }} <span class="text-xs">USDT</span></template>
+            <template v-else>¥{{ formatAmount(plan.totalInvested) }}</template>
           </p>
-          <p v-if="investedUsdt" class="font-body text-[10px] text-text-tertiary mt-0.5">≈ {{ formatAmount(investedUsdt) }} USDT</p>
+          <p v-if="investedUsdt !== null" class="font-body text-[10px] text-text-tertiary mt-0.5">≈ ¥{{ formatAmount(plan.totalInvested) }}</p>
         </div>
         <div class="bg-card-bg rounded-xl p-lg card-shadow border border-border-light/40">
           <p class="font-body text-xs text-text-tertiary mb-1">累计期数</p>
@@ -252,7 +263,8 @@ function formatQuantity(n: number): string {
         <div class="bg-card-bg rounded-xl p-lg card-shadow border border-border-light/40">
           <p class="font-body text-xs text-text-tertiary mb-1">平均成本<span class="ml-1">/ {{ isCrypto ? '枚' : '份' }}</span></p>
           <p class="font-display text-lg font-semibold text-text-primary tabular-nums">
-            ¥{{ avgCost }}
+            <template v-if="isCrypto && investedUsdt !== null">{{ avgCost }} <span class="text-xs">USDT</span></template>
+            <template v-else>¥{{ avgCost }}</template>
           </p>
         </div>
         <div class="bg-card-bg rounded-xl p-lg card-shadow border border-border-light/40">
@@ -317,11 +329,15 @@ function formatQuantity(n: number): string {
             <div>
               <p class="font-body text-sm text-text-primary">{{ tx.date }}</p>
               <p class="font-body text-xs text-text-tertiary">
-                @ ¥{{ formatAmount(tx.price) }}
+                <template v-if="txUsdt(tx, 'price') !== null">@ {{ formatQuantity(txUsdt(tx, 'price')!) }} USDT</template>
+                <template v-else>@ ¥{{ formatAmount(tx.price) }}</template>
               </p>
             </div>
             <div class="text-right">
-              <p class="font-body text-sm text-text-primary">¥{{ formatAmount(tx.total) }}</p>
+              <p class="font-body text-sm text-text-primary">
+                <template v-if="txUsdt(tx, 'total') !== null">{{ formatQuantity(txUsdt(tx, 'total')!) }} USDT</template>
+                <template v-else>¥{{ formatAmount(tx.total) }}</template>
+              </p>
               <p class="font-body text-xs text-text-tertiary">{{ formatQuantity(tx.quantity) }} {{ isCrypto ? '枚' : '份' }}</p>
             </div>
           </div>

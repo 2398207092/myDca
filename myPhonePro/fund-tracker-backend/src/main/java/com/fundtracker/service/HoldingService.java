@@ -809,6 +809,8 @@ public class HoldingService {
                 .priceDividendRate(holding.getPriceDividendRate())
                 .totalDividendReceived(holding.getTotalDividendReceived())
                 .netInvestment(holding.getNetInvestment())
+                .costUsdt(holding.getCostUsdt())
+                .netInvestmentUsdt(holding.getNetInvestmentUsdt())
                 .dividendRecoveryRate(holding.getDividendRecoveryRate())
                 .estimatedRecoveryYears(holding.getEstimatedRecoveryYears())
                 .reinvestRecoveryYears(holding.getReinvestRecoveryYears())

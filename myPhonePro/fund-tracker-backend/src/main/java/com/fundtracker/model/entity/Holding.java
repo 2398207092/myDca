@@ -98,6 +98,16 @@ public class Holding {
     @Column(nullable = false, precision = 18, scale = 2)
     private BigDecimal netInvestment;
 
+    /**
+     * USDT 口径的累计投入（加密币专用）。人民币成本仍以 cost / netInvestment 为准；
+     * 这两个字段只用于展示「我买这枚币平均花多少 USDT」，按各笔成交汇率累加，不随行情重算。
+     */
+    @Column(name = "cost_usdt", precision = 24, scale = 8)
+    private BigDecimal costUsdt;
+
+    @Column(name = "net_investment_usdt", precision = 24, scale = 8)
+    private BigDecimal netInvestmentUsdt;
+
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal dividendRecoveryRate;
 

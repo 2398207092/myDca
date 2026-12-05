@@ -19,6 +19,12 @@ public class TransactionDTO {
     private BigDecimal price;
     private BigDecimal fee;
     private BigDecimal total;
+    /** 原始报价（USDT）单价 / 金额 / 手续费；加密币交易才有值 */
+    private BigDecimal quotePrice;
+    private BigDecimal quoteTotal;
+    private BigDecimal quoteFee;
+    /** 成交日 USD/CNY 汇率 */
+    private BigDecimal exchangeRate;
     private String source;
     private String dcaPlanId;
 }

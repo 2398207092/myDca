@@ -17,6 +17,9 @@ export interface HoldingItem {
   priceDividendRate: number
   totalDividendReceived: number
   netInvestment: number
+  /** USDT 口径成本（加密币专用，按成交汇率累加，不随行情重算） */
+  costUsdt?: number | null
+  netInvestmentUsdt?: number | null
   dividendRecoveryRate: number
   estimatedRecoveryYears: number
   reinvestRecoveryYears: number

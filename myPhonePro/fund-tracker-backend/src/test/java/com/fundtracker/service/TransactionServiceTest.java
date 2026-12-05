@@ -472,6 +472,12 @@ class TransactionServiceTest {
         UpdateTransactionReq req = new UpdateTransactionReq();
         req.setPrice(new java.math.BigDecimal("610000"));
 
+        // 加密币编辑价入参是 USDT，需要汇率折算人民币
+        com.fundtracker.model.dto.ExchangeRateDTO rate = new com.fundtracker.model.dto.ExchangeRateDTO();
+        rate.setPair("USD/CNY");
+        rate.setRate(new java.math.BigDecimal("6.7"));
+        org.mockito.Mockito.when(exchangeRateService.listAll()).thenReturn(java.util.List.of(rate));
+
         org.mockito.Mockito.when(transactionRepository.findByIdAndUserId("tx-s", "u1"))
                 .thenReturn(java.util.Optional.of(tx));
         org.mockito.Mockito.when(holdingRepository.findByIdAndUserIdAndDeletedFalse("h-btc", "u1"))
