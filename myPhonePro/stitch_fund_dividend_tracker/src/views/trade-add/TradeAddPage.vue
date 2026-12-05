@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createTransaction } from '@/api/transaction'
 import { listHoldings, getNavByDate } from '@/api/holding'
@@ -9,6 +9,9 @@ import { calcCryptoBuyQuantity, formatCryptoQty } from '@/utils/trade-calc'
 
 const route = useRoute()
 const router = useRouter()
+
+// 显式命名：App.vue 的 KeepAlive exclude 依赖组件名
+defineOptions({ name: 'TradeAddPage' })
 
 // Holdings data
 const holdings = ref<HoldingItem[]>([])
@@ -321,6 +324,16 @@ async function loadHoldings() {
 
 loadHoldings()
 
+// 成功后延迟跳转的定时器：组件被卸载（用户中途返回）时必须清掉，
+// 否则 1.5s 后会把用户从别的页面强行 replace 到交易明细
+let redirectTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (redirectTimer) {
+    clearTimeout(redirectTimer)
+    redirectTimer = null
+  }
+})
+
 async function handleSubmit() {
   // 防重复提交：提交中直接忽略后续点击（配合按钮 disabled）
   if (formState.value === 'submitting') return
@@ -362,7 +375,8 @@ async function handleSubmit() {
     })
     success.value = true
     // 成功后保持 submitting 态（按钮保持禁用）直至跳转，消除 1.5s 成功窗口内的重复提交
-    setTimeout(() => {
+    redirectTimer = setTimeout(() => {
+      redirectTimer = null
       router.replace({ name: 'transaction-list', params: { id: selectedHoldingId.value } })
     }, 1500)
   } catch (e: any) {
@@ -574,8 +588,8 @@ async function handleSubmit() {
         class="w-full h-[52px] bg-brand hover:bg-brand/90 active:scale-95 transition-all text-white font-body font-medium text-md rounded-xl flex items-center justify-center gap-2 disabled:opacity-50 disabled:active:scale-100"
         @click="handleSubmit"
       >
-        <span>确认添加</span>
-        <span class="material-symbols-outlined">check_circle</span>
+        <span>{{ success ? '添加成功，返回中…' : '确认添加' }}</span>
+        <span class="material-symbols-outlined">{{ success ? 'task_alt' : 'check_circle' }}</span>
       </button>
     </div>
   </div>

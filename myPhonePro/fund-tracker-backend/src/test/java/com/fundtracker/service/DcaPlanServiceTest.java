@@ -758,9 +758,9 @@ class DcaPlanServiceTest {
 
             DcaExecutionResultVO result = dcaPlanService.executePlan("p-btc", "user-1");
 
-            // 币数 = 7 / 550000 = 0.00001273（8 位）；人民币单价 = 550000 × 6.7 = 3685000
+            // 币数 = 7 / 550000 = 0.00001273（8 位）；navPrice 返回原始 USDT 价（人民币折算在入库时做）
             assertEquals(0, new BigDecimal("0.00001273").compareTo(result.getQuantity()));
-            assertEquals(0, new BigDecimal("3685000.0000").compareTo(result.getNavPrice()));
+            assertEquals(0, new BigDecimal("550000").compareTo(result.getNavPrice()));
         }
 
         @Test
@@ -796,9 +796,9 @@ class DcaPlanServiceTest {
 
             DcaExecutionResultVO result = dcaPlanService.executePlan("p-btc", "user-1");
 
-            // 回退日更价 600000：7 / 600000 = 0.00001167；人民币单价 600000 × 6.7 = 4020000
+            // 回退日更价 600000：7 / 600000 = 0.00001167；navPrice 返回 USDT 原始价
             assertEquals(0, new BigDecimal("0.00001167").compareTo(result.getQuantity()));
-            assertEquals(0, new BigDecimal("4020000.0000").compareTo(result.getNavPrice()));
+            assertEquals(0, new BigDecimal("600000").compareTo(result.getNavPrice()));
         }
 
         @Test

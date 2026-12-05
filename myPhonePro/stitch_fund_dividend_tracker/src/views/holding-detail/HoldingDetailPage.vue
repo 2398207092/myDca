@@ -339,6 +339,10 @@ function goToTradeDetail() {
   router.push({ name: 'transaction-list', params: { id: route.params.id } })
 }
 
+function goAddTrade() {
+  router.push({ name: 'trade-add', query: { holdingId: route.params.id as string } })
+}
+
 function showDividendHistory() {
   router.push({ name: 'dividend-history', params: { id: route.params.id } })
 }
@@ -800,32 +804,39 @@ onActivated(() => {
         </button>
       </section>
 
-      <!-- 操作按钮：横排标签样式 -->
-      <div class="grid grid-cols-4 gap-sm">
+      <!-- 操作按钮：横排标签样式（flex 自适应，加密币 4 个 / 基金 5 个都不换行） -->
+      <div class="flex gap-sm">
         <button
-          class="flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
+          class="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
           @click="goToTradeDetail"
         >
           <span class="material-symbols-outlined text-brand text-lg">receipt_long</span>
           <span class="font-body text-[10px] font-medium text-text-primary">交易明细</span>
         </button>
         <button
+          class="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
+          @click="goAddTrade"
+        >
+          <span class="material-symbols-outlined text-brand text-lg">add_circle</span>
+          <span class="font-body text-[10px] font-medium text-text-primary">添加交易</span>
+        </button>
+        <button
           v-if="!isCrypto"
-          class="flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
+          class="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
           @click="showDividendHistory"
         >
           <span class="material-symbols-outlined text-brand text-lg">history_edu</span>
           <span class="font-body text-[10px] font-medium text-text-primary">分红记录</span>
         </button>
         <button
-          class="flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
+          class="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
           @click="showEditHolding"
         >
           <span class="material-symbols-outlined text-brand text-lg">edit_square</span>
           <span class="font-body text-[10px] font-medium text-text-primary">编辑持仓</span>
         </button>
         <button
-          class="flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
+          class="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 bg-card-bg rounded-xl py-md card-shadow border border-border-light/40 active:scale-[0.95] transition-all duration-150"
           @click="confirmDelete"
         >
           <span class="material-symbols-outlined text-error text-lg">delete</span>

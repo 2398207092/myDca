@@ -15,7 +15,9 @@ const showAppNav = computed(() => {
 })
 
 // 二级详情页排除 KeepAlive 缓存，使用组件名（PascalCase）而非路由名
-const excludePages = ['HoldingDetailPage', 'DividendHistoryPage', 'TransactionListPage']
+// TradeAddPage 必须排除：提交成功后 formState 停在 submitting，
+// 若被缓存，再次进入「添加交易」按钮仍是禁用灰态，无法连续记第二笔（2026-12-05 修复）
+const excludePages = ['HoldingDetailPage', 'DividendHistoryPage', 'TransactionListPage', 'TradeAddPage']
 </script>
 
 <template>

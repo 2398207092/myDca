@@ -40,6 +40,7 @@ class TransactionServiceTest {
     @Mock private FundNavScrapeService fundNavScrapeService;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private com.fundtracker.repository.DcaPlanRepository dcaPlanRepository;
+    @Mock private ExchangeRateService exchangeRateService;
 
     private TransactionService transactionService;
 
@@ -48,7 +49,7 @@ class TransactionServiceTest {
         transactionService = new TransactionService(
                 transactionRepository, holdingRepository, dcaPlanRepository,
                 holdingService, manualAssetService, fundNavScrapeService,
-                eventPublisher
+                exchangeRateService, eventPublisher
         );
     }
 
@@ -580,6 +581,95 @@ class TransactionServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals(0,
                 new java.math.BigDecimal("542827.3239").compareTo(holding.getCostPerShare()),
                 "清仓后必须保留最后已知每份成本（E2-24）");
+    }
+
+    @Test
+    @DisplayName("加密币买入：入参是 USDT 价，入库统一折算人民币（2026-12-05 统一口径）")
+    void cryptoBuyConvertsUsdtPriceToCny() {
+        Holding holding = Holding.builder()
+                .id("h-btc").type(HoldingType.crypto).code("BTC")
+                .quoteCurrency("USDT")
+                .shares(new java.math.BigDecimal("0.01139738"))
+                .cost(new java.math.BigDecimal("6186.81"))
+                .costPerShare(new java.math.BigDecimal("542827.3239"))
+                .netInvestment(new java.math.BigDecimal("6186.81"))
+                .costEstimated(true)
+                .latestPrice(new java.math.BigDecimal("507216"))
+                .quotePrice(new java.math.BigDecimal("75788.1"))
+                .marketValue(new java.math.BigDecimal("5780.54"))
+                .build();
+
+        com.fundtracker.model.dto.ExchangeRateDTO rate = new com.fundtracker.model.dto.ExchangeRateDTO();
+        rate.setPair("USD/CNY");
+        rate.setRate(new java.math.BigDecimal("6.7"));
+        org.mockito.Mockito.when(exchangeRateService.listAll()).thenReturn(java.util.List.of(rate));
+
+        CreateTransactionReq req = new CreateTransactionReq();
+        req.setHoldingId("h-btc");
+        req.setType("buy");
+        req.setDate("2026-12-05");
+        req.setQuantity(new java.math.BigDecimal("0.0001"));
+        req.setPrice(new java.math.BigDecimal("75788.1"));   // USDT 价
+        req.setFee(new java.math.BigDecimal("0.5"));          // USDT 手续费
+
+        org.mockito.Mockito.when(holdingRepository.findByIdAndUserIdAndDeletedFalse("h-btc", "u1"))
+                .thenReturn(java.util.Optional.of(holding));
+        final Transaction[] saved = new Transaction[1];
+        org.mockito.Mockito.when(transactionRepository.save(org.mockito.ArgumentMatchers.any(Transaction.class)))
+                .thenAnswer(i -> { saved[0] = i.getArgument(0); return saved[0]; });
+
+        transactionService.createTransaction(req, "u1");
+
+        // 单价 75,788.1 USDT × 6.7 = 507,780.27 元
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                new java.math.BigDecimal("507780.2700").compareTo(saved[0].getPrice()),
+                "加密币单价必须折算成人民币入库");
+        // 手续费 0.5 USDT × 6.7 = 3.35 元
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                new java.math.BigDecimal("3.35").compareTo(saved[0].getFee()));
+        // 总额 = 0.0001 × 507,780.27 + 3.35 = 54.13 元
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                new java.math.BigDecimal("54.13").compareTo(saved[0].getTotal()),
+                "加密币金额必须是人民币口径");
+    }
+
+    @Test
+    @DisplayName("加密币买入：汇率表不可用时用持仓隐含汇率兜底")
+    void cryptoBuyFallsBackToImpliedRate() {
+        Holding holding = Holding.builder()
+                .id("h-btc").type(HoldingType.crypto).code("BTC")
+                .quoteCurrency("USDT")
+                .shares(new java.math.BigDecimal("0.01"))
+                .cost(new java.math.BigDecimal("6000"))
+                .costPerShare(new java.math.BigDecimal("600000"))
+                .netInvestment(new java.math.BigDecimal("6000"))
+                .costEstimated(true)
+                .latestPrice(new java.math.BigDecimal("402000"))   // 60,000 USDT × 6.7
+                .quotePrice(new java.math.BigDecimal("60000"))
+                .marketValue(new java.math.BigDecimal("4020"))
+                .build();
+        org.mockito.Mockito.when(exchangeRateService.listAll())
+                .thenThrow(new RuntimeException("汇率表不可用"));
+
+        CreateTransactionReq req = new CreateTransactionReq();
+        req.setHoldingId("h-btc");
+        req.setType("buy");
+        req.setDate("2026-12-05");
+        req.setQuantity(new java.math.BigDecimal("0.0001"));
+        req.setPrice(new java.math.BigDecimal("60000"));
+        req.setFee(java.math.BigDecimal.ZERO);
+
+        org.mockito.Mockito.when(holdingRepository.findByIdAndUserIdAndDeletedFalse("h-btc", "u1"))
+                .thenReturn(java.util.Optional.of(holding));
+        final Transaction[] saved = new Transaction[1];
+        org.mockito.Mockito.when(transactionRepository.save(org.mockito.ArgumentMatchers.any(Transaction.class)))
+                .thenAnswer(i -> { saved[0] = i.getArgument(0); return saved[0]; });
+
+        transactionService.createTransaction(req, "u1");
+
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                new java.math.BigDecimal("402000.0000").compareTo(saved[0].getPrice()),
+                "应收敛到持仓隐含汇率 6.7");
     }
 
 }

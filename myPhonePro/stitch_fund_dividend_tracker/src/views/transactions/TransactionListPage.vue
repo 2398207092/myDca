@@ -231,8 +231,8 @@ function goAddTrade() {
               </template>
             </p>
             <p v-if="tx.type !== 'dividend'" class="font-body text-xs text-text-tertiary">
-              @ {{ isCrypto ? formatAmount(tx.price) + ' USDT' : formatAmount(tx.price, true) }}
-              <template v-if="tx.fee"> / 手续费 {{ isCrypto ? formatAmount(tx.fee) + ' USDT' : formatAmount(tx.fee, true) }}</template>
+              @ ¥{{ formatAmount(tx.price) }}
+              <template v-if="tx.fee"> / 手续费 ¥{{ formatAmount(tx.fee) }}</template>
             </p>
           </div>
         </div>

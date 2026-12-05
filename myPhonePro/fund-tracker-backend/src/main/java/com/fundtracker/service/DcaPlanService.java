@@ -472,7 +472,8 @@ public class DcaPlanService {
         }
         boolean isCrypto = holding.getType() == HoldingType.crypto;
 
-        BigDecimal price;      // 人民币单价（入账口径）
+        BigDecimal price;      // 人民币单价（日志 / 展示用）
+        BigDecimal rawPrice;   // 原始报价单价：加密币=USDT，基金=人民币（交给 TransactionService 统一折算入库）
         BigDecimal quantity;   // 份额 / 币数
         BigDecimal fee;
         BigDecimal amountCny;  // 本期人民币支出（扣款用）
@@ -502,6 +503,9 @@ public class DcaPlanService {
                 throw BusinessException.bizError("汇率获取失败，无法执行加密币定投，请稍后重试");
             }
             price = usdtPrice.multiply(usdCny).setScale(4, RoundingMode.HALF_UP);
+            // 2026-12-05：传给 TransactionService 的仍是 USDT 原始价，由它统一折算人民币入库，
+            // 确保定投与手工交易的 price/total 单位一致
+            rawPrice = usdtPrice;
             quantity = plan.getAmount().divide(usdtPrice, 8, RoundingMode.HALF_UP);
             // 买入手续费已在交易所侧体现，这里不重复计算
             fee = BigDecimal.ZERO;
@@ -524,6 +528,7 @@ public class DcaPlanService {
             // 计算份额 = 净额 / 净值
             quantity = netPrincipal.divide(nav.unitNav(), 4, RoundingMode.HALF_UP);
             price = nav.unitNav();
+            rawPrice = nav.unitNav();
             amountCny = plan.getAmount();
         }
 
@@ -533,7 +538,7 @@ public class DcaPlanService {
         txReq.setType("buy");
         txReq.setDate(today.toString());
         txReq.setQuantity(quantity);
-        txReq.setPrice(price);
+        txReq.setPrice(rawPrice);
         txReq.setFee(fee);
         txReq.setSource("dca");
         txReq.setDcaPlanId(id);
@@ -562,7 +567,7 @@ public class DcaPlanService {
                 .transactionId(txDto.getId())
                 .amount(plan.getAmount())
                 .quantity(quantity)
-                .navPrice(price)
+                .navPrice(rawPrice)
                 .navDate(isCrypto ? null : nav.navDate())
                 .executionDate(today)
                 .holdingName(holding.getName())

@@ -21,6 +21,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -35,6 +36,7 @@ public class TransactionService {
     private final HoldingService holdingService;
     private final ManualAssetService manualAssetService;
     private final FundNavScrapeService fundNavScrapeService;
+    private final ExchangeRateService exchangeRateService;
     private final ApplicationEventPublisher eventPublisher;
 
     public List<TransactionDTO> listTransactions(String holdingId, String type,
@@ -66,8 +68,18 @@ public class TransactionService {
         }
 
         BigDecimal fee = req.getFee() != null ? req.getFee() : BigDecimal.ZERO;
-        BigDecimal total = req.getQuantity().multiply(req.getPrice())
-                .add(fee)
+        // 2026-12-05 统一口径：加密币交易的入参是原始报价（USDT），入库统一折算成人民币。
+        // 此前定投写人民币、手工写 USDT，两条路径混币种，成本会虚高/虚低 6.6 倍。
+        // 基金本身就是人民币，原样入库。
+        BigDecimal priceCny = req.getPrice();
+        BigDecimal feeCny = fee;
+        if (holding.getType() == HoldingType.crypto) {
+            BigDecimal rate = usdCnyRate(holding);
+            priceCny = req.getPrice().multiply(rate).setScale(4, RoundingMode.HALF_UP);
+            feeCny = fee.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+        }
+        BigDecimal total = req.getQuantity().multiply(priceCny)
+                .add(feeCny)
                 .setScale(2, RoundingMode.HALF_UP);
 
         Transaction transaction = Transaction.builder()
@@ -77,8 +89,8 @@ public class TransactionService {
                 .type(type)
                 .date(LocalDate.parse(req.getDate()))
                 .quantity(req.getQuantity())
-                .price(req.getPrice())
-                .fee(fee)
+                .price(priceCny)
+                .fee(feeCny)
                 .total(total)
                 .source(req.getSource() != null ? req.getSource() : "manual")
                 .dcaPlanId(req.getDcaPlanId())
@@ -492,5 +504,34 @@ public class TransactionService {
                 .source(tx.getSource())
                 .dcaPlanId(tx.getDcaPlanId())
                 .build();
+    }
+
+    /**
+     * 加密币交易折算汇率（USD/CNY）。
+     * 优先汇率表；失败时用持仓自带的隐含汇率（人民币价 ÷ USDT 价）兜底，
+     * 两者都没有就抛错——钱的地方不猜数。
+     */
+    private BigDecimal usdCnyRate(Holding holding) {
+        try {
+            BigDecimal rate = exchangeRateService.listAll().stream()
+                    .filter(r -> "USD/CNY".equals(r.getPair()))
+                    .map(ExchangeRateDTO::getRate)
+                    .filter(Objects::nonNull)
+                    .filter(r -> r.signum() > 0)
+                    .findFirst()
+                    .orElse(null);
+            if (rate != null) {
+                return rate;
+            }
+        } catch (Exception e) {
+            log.warn("读取 USD/CNY 汇率失败，尝试持仓隐含汇率：{}", e.getMessage());
+        }
+        BigDecimal latest = holding.getLatestPrice();
+        BigDecimal quote = holding.getQuotePrice();
+        if (latest != null && quote != null
+                && latest.signum() > 0 && quote.signum() > 0) {
+            return latest.divide(quote, 6, RoundingMode.HALF_UP);
+        }
+        throw BusinessException.bizError("无法获取 USD/CNY 汇率，暂时无法记录加密资产交易，请稍后重试");
     }
 }
