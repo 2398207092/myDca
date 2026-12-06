@@ -504,16 +504,12 @@ const dcaPersistenceDays = computed(() => {  if (dcaPlans.value.length === 0) re
 // Category helpers
 const uncategorizedCount = ref(0)
 
-function categorizedHoldings(cat: string): HoldingItem[] {
-  return allHoldings.value.filter(h => h.assetCategory === cat && h.marketValue > 0)
-}
 function uncategorizedHoldings(): HoldingItem[] {
   return allHoldings.value.filter(h => !h.assetCategory && h.marketValue > 0)
 }
 
 /**
- * 「各类资产」卡片数据：分类 → 一张卡片。
- * 卡片内部自己管折叠，互不影响（可以同时展开多张）。
+ * 未分类卡片数据。
  */
 interface AssetCategoryCardView {
   key: string
@@ -525,44 +521,6 @@ interface AssetCategoryCardView {
   holdings: HoldingItem[]
   showCategoryIcon?: boolean
 }
-
-const assetCategoryCards = computed<AssetCategoryCardView[]>(() => {
-  const o = overview.value
-  if (!o) return []
-  const cards: AssetCategoryCardView[] = []
-  if (o.usStockValue > 0) {
-    cards.push({
-      key: 'us_stock',
-      title: '美股 · 纳斯达克100联接',
-      subtitle: '美股 · 纳斯达克100联接',
-      color: '#3B82F6',
-      total: o.usStockValue,
-      holdings: categorizedHoldings('us_stock'),
-    })
-  }
-  if (o.goldValue > 0) {
-    cards.push({
-      key: 'gold',
-      title: '黄金 · ETF',
-      subtitle: '黄金 · ETF',
-      color: '#FACC15',
-      dotShadow: '#D4A017',
-      total: o.goldValue,
-      holdings: categorizedHoldings('gold'),
-    })
-  }
-  if (o.dividendValue > 0) {
-    cards.push({
-      key: 'dividend',
-      title: '红利 · 基金',
-      subtitle: '红利 · 基金',
-      color: '#E5484D',
-      total: o.dividendValue,
-      holdings: categorizedHoldings('dividend'),
-    })
-  }
-  return cards
-})
 
 const uncategorizedCard = computed<AssetCategoryCardView | null>(() => {
   const holdings = uncategorizedHoldings()
@@ -1004,23 +962,6 @@ async function doDelete() {
           <h2 class="font-body text-sm font-medium text-text-primary">各类资产</h2>
         </div>
 
-        <!-- ============================================================ -->
-        <!-- 分类资产卡片：1 个标的→整行直达详情；多个标的→可折叠，互不影响可同时展开 -->
-        <!-- ============================================================ -->
-
-        <AssetCategoryCard
-          v-for="cat in assetCategoryCards"
-          :key="cat.key"
-          :title="cat.title"
-          :subtitle="cat.subtitle"
-          :color="cat.color"
-          :dot-shadow="cat.dotShadow"
-          :total="cat.total"
-          :holdings="cat.holdings"
-          @detail="openHoldingDetail"
-          @sheet="openCategorySheet"
-        />
-
         <!-- Manual Assets (Cash + Crypto) -->
         <div v-if="overview"
              class="bg-card-bg rounded-lg p-lg card-shadow border border-border-light/40">
@@ -1196,22 +1137,6 @@ async function doDelete() {
         </div>
       </section>
 
-      <!-- Brand Image — 财富之林 -->
-      <section class="h-28 rounded-lg overflow-hidden relative">
-        <div class="w-full h-full bg-gradient-to-br from-brand-light via-[#f0f7f3] to-card-alt flex items-center justify-center relative">
-          <!-- 后排：小树丛（半透明） -->
-          <span class="material-symbols-outlined text-[24px] text-brand-dim/30 absolute left-[15%] top-[18%]">forest</span>
-          <span class="material-symbols-outlined text-[20px] text-brand-dim/25 absolute right-[20%] top-[12%]">forest</span>
-          <!-- 中排：中等树木 -->
-          <span class="material-symbols-outlined text-[32px] text-brand-dim/60 absolute left-[38%] top-[28%]">forest</span>
-          <span class="material-symbols-outlined text-[30px] text-brand-dim/50 absolute right-[12%] top-[32%]">forest</span>
-          <!-- 前排：主树（品牌色） -->
-          <span class="material-symbols-outlined text-[40px] text-brand absolute left-[44%] top-[30%]">forest</span>
-        </div>
-        <div class="absolute inset-0 bg-gradient-to-t from-black/25 via-black/5 to-transparent flex items-end p-md">
-          <p class="text-white font-body text-xs font-medium drop-shadow-sm">您的"财富之林"正茁壮成长</p>
-        </div>
-      </section>
     </main>
 
     <!-- Budget Dialog -->
