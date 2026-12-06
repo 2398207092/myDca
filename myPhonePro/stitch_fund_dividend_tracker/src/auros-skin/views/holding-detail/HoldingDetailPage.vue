@@ -304,6 +304,14 @@ function goToTradeDetail() {
   router.push({ name: 'transaction-list', params: { id: route.params.id } })
 }
 
+/** 与后端 inferTradingMarket 同一规则：QDII 基金按「中国 ∩ 美国」交易日 */
+function marketOf(h: { type?: string; assetCategory?: string | null }): string {
+  if (h.type === 'crypto') return 'crypto'
+  if (h.type === '美股') return 'us'
+  if ((h.type === 'fund' || h.type === 'ETF') && h.assetCategory === 'us_stock') return 'qdii'
+  return 'china'
+}
+
 function showDividendHistory() {
   router.push({ name: 'dividend-history', params: { id: route.params.id } })
 }
@@ -767,7 +775,7 @@ onActivated(() => {
       :holding-id="holding.id"
       :holding-name="holding.name"
       :holding-code="holding.code"
-      :trading-market="holding.type === '美股' ? 'us' : (holding.type === 'crypto' ? 'crypto' : 'china')"
+      :trading-market="marketOf(holding)"
       @close="showCreateSheet = false"
       @saved="handleDcaSaved"
     />

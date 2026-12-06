@@ -45,19 +45,26 @@ public class DcaPlanService {
     private final AccountRepository accountRepository;
 
     /**
-     * 根据持仓类型推断交易市场
+     * 根据持仓类型与资产分类推断交易市场（2026-12-06）。
+     * - 加密币：365 天
+     * - 类型=美股：美股日历
+     * - 基金/ETF 且资产分类=美股（QDII）：中国交易日 ∩ 美国交易日
+     * - 其它：中国日历
      */
     public static String inferTradingMarket(Holding holding) {
         HoldingType type = holding.getType();
-        switch (type) {
-            case 美股:
-                return "us";
-            case crypto:
-                // 加密币 365 天交易，交易日历对 crypto 直接放行（含周末）
-                return "crypto";
-            default:
-                return "china";
+        if (type == HoldingType.crypto) {
+            return "crypto";
         }
+        if (type == HoldingType.美股) {
+            return "us";
+        }
+        boolean usFund = (type == HoldingType.fund || type == HoldingType.ETF)
+                && "us_stock".equalsIgnoreCase(holding.getAssetCategory());
+        if (usFund) {
+            return "qdii";
+        }
+        return "china";
     }
 
     /**
@@ -91,7 +98,9 @@ public class DcaPlanService {
         for (DcaPlan plan : activePlans) {
             Holding holding = holdingRepository.findByIdAndUserIdAndDeletedFalse(plan.getHoldingId(), userId).orElse(null);
             boolean planIsCrypto = holding != null && holding.getType() == HoldingType.crypto;
-            int tradingDays = planIsCrypto ? cryptoDays : chinaDays;
+            // 2026-12-06：按计划自己的市场统计交易日（china / us / qdii / crypto），
+            // 不再把所有非加密计划都套中国日历
+            int tradingDays = tradingCalendar.countTradingDaysInMonth(year, month, plan.getTradingMarket());
             int executions = estimateExecutionsInMonth(plan, year, month, tradingDays);
             // 预算统一人民币口径：加密币计划 amount 是 USDT，需乘汇率折算（汇总层规则）
             BigDecimal budget = planIsCrypto && usdCny != null
@@ -104,7 +113,7 @@ public class DcaPlanService {
                     .amount(plan.getAmount())
                     .executions(executions)
                     .budgetAmount(budget)
-                    .tradingMarket(planIsCrypto ? "crypto" : "china")
+                    .tradingMarket(plan.getTradingMarket())
                     .build());
         }
 
@@ -470,6 +479,11 @@ public class DcaPlanService {
         if (transactionRepository.existsByDcaPlanIdAndDate(id, today)) {
             throw BusinessException.bizError("该定投计划今日已执行，请勿重复执行");
         }
+        // 2026-12-06：节假日数据缺失时不猜、不执行（手动与定时共用此闸门）
+        if (!tradingCalendar.hasYearData(plan.getTradingMarket(), today.getYear())) {
+            throw BusinessException.bizError("该计划的交易日历（" + plan.getTradingMarket() + "）缺少 "
+                    + today.getYear() + " 年节假日数据，定投已暂停；请先同步节假日日历");
+        }
         boolean isCrypto = holding.getType() == HoldingType.crypto;
 
         BigDecimal price;      // 人民币单价（日志 / 展示用）
@@ -641,6 +655,8 @@ public class DcaPlanService {
                 .startedAt(plan.getStartedAt())
                 .endedAt(plan.getEndedAt())
                 .createdAt(plan.getCreatedAt())
+                .calendarReady(tradingCalendar.hasYearData(
+                        plan.getTradingMarket(), LocalDate.now().getYear()))
                 .build();
     }
 }

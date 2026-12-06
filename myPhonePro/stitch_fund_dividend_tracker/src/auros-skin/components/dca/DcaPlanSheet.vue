@@ -90,6 +90,7 @@ const marketLabel = computed(() => {
   switch (props.tradingMarket) {
     case 'us': return '美股'
     case 'china': return '中国A股'
+    case 'qdii': return 'QDII（中国+美国）'
     case 'crypto': return '数字货币'
     default: return props.tradingMarket
   }

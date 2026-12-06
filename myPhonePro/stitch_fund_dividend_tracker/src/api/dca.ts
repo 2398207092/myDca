@@ -20,6 +20,8 @@ export interface DcaPlanVO {
   startedAt: string
   endedAt: string | null
   createdAt: string
+  /** 该计划市场的当年节假日数据是否已配置；false 时定投会被暂停 */
+  calendarReady?: boolean
 }
 
 export interface CreateDcaPlanReq {

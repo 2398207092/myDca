@@ -55,6 +55,12 @@ class DcaPlanServiceTest {
                 tradingCalendar, manualAssetRepository, exchangeRateService, accountService,
                 cryptoPriceService, accountRepository
         );
+        // 2026-12-06：执行前会检查节假日数据是否覆盖当年；单测默认视为已配置
+        // （部分用例的 plan 未填 tradingMarket，故用 nullable 匹配 null）
+        org.mockito.Mockito.lenient()
+                .when(tradingCalendar.hasYearData(org.mockito.ArgumentMatchers.nullable(String.class),
+                        org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(true);
     }
 
     @Nested

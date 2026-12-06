@@ -48,8 +48,16 @@ public class DcaScheduler {
 
         int successCount = 0;
         int failCount = 0;
+        int calendarSkipped = 0;
 
         for (DcaPlan plan : duePlans) {
+            // 2026-12-06：节假日数据缺失时不猜、不执行（缺数据 ≠ 不放假）
+            if (!tradingCalendar.hasYearData(plan.getTradingMarket(), today.getYear())) {
+                calendarSkipped++;
+                log.warn("[定投定时任务] 计划 {} 市场 {} 缺少 {} 年节假日数据，已暂停执行",
+                        plan.getId(), plan.getTradingMarket(), today.getYear());
+                continue;
+            }
             // 检查今天是否为该计划市场的交易日
             if (!tradingCalendar.isTradingDay(today, plan.getTradingMarket())) {
                 log.debug("定投计划 {} 市场 {} 今日非交易日, 跳过", plan.getId(), plan.getTradingMarket());
@@ -73,8 +81,10 @@ public class DcaScheduler {
             }
         }
 
-        log.info("[定投定时任务] 执行完毕, 成功={}, 失败={}", successCount, failCount);
+        log.info("[定投定时任务] 执行完毕, 成功={}, 失败={}, 因日历缺数据跳过={}",
+                successCount, failCount, calendarSkipped);
         monitorLogService.record("定投执行", failCount == 0, System.currentTimeMillis() - startMs,
-                String.format("成功%d个,失败%d个", successCount, failCount));
+                String.format("成功%d个,失败%d个,日历缺数据跳过%d个",
+                        successCount, failCount, calendarSkipped));
     }
 }

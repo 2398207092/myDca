@@ -244,6 +244,16 @@ function formatQuantity(n: number): string {
         </span>
       </div>
 
+      <!-- 节假日数据缺失提示：缺数据时定投会被暂停（2026-12-06） -->
+      <div v-if="plan.calendarReady === false"
+           class="mx-gutter flex items-start gap-2 px-md py-3 rounded-xl bg-error/10 text-error">
+        <span class="material-symbols-outlined text-base">event_busy</span>
+        <div class="flex-1">
+          <p class="font-body text-xs font-medium">该市场缺少本年度节假日数据，定投已暂停</p>
+          <p class="font-body text-[11px] opacity-80 mt-0.5">请联系管理员同步节假日日历（每年 12 月更新下一年）</p>
+        </div>
+      </div>
+
       <!-- Summary Cards: 2x2 Grid -->
       <section class="grid grid-cols-2 gap-md px-gutter">
         <div class="bg-card-bg rounded-xl p-lg card-shadow border border-border-light/40">
